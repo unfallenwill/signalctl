@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   color,
+  fitBudget,
+  fitResult,
   isColorEnabled,
   isTty,
+  maxBytesFrom,
   writeJson,
   writeNdjson,
   writeStderr,
@@ -130,5 +133,82 @@ describe('isTty / isColorEnabled / color', () => {
   it('color wraps text when enabled', () => {
     expect(color('x', 'red', true)).toContain('\x1b[31m');
     expect(color('x', 'red', false)).toBe('x');
+  });
+});
+
+describe('byte budget', () => {
+  it('maxBytesFrom takes a whole number, defaults, and refuses everything else', () => {
+    expect(maxBytesFrom(undefined)).toBe(25_000);
+    expect(maxBytesFrom('')).toBe(25_000);
+    expect(maxBytesFrom('1200')).toBe(1200);
+    expect(maxBytesFrom(0)).toBe(0);
+    for (const bad of ['-5', '1.5', 'abc', '1e3']) {
+      expect(() => maxBytesFrom(bad)).toThrowError(
+        expect.objectContaining({
+          code: 'validation_error',
+          message: expect.stringContaining('--max-bytes')
+        })
+      );
+    }
+  });
+
+  it('fitBudget keeps the leading items that fit, and always the first', () => {
+    const items = [{ a: 1 }, { b: 2 }, { c: 3 }, { d: 4 }];
+    const size = JSON.stringify(items[0]).length + 1;
+    const fitted = fitBudget(items, size * 2 + 1);
+    expect(fitted.items).toEqual([{ a: 1 }, { b: 2 }]);
+    expect(fitted.dropped).toBe(2);
+    expect(fitted.oversized).toBe(false);
+    const alone = fitBudget([{ a: 'x'.repeat(500) }], 10);
+    expect(alone.items).toHaveLength(1);
+    expect(alone.oversized).toBe(true);
+  });
+
+  it('a budget of 0 is no budget', () => {
+    const items = [{ a: 'x'.repeat(500) }, { b: 'y'.repeat(500) }];
+    expect(fitBudget(items, 0)).toMatchObject({ dropped: 0, oversized: false });
+  });
+
+  it('fitResult returns everything that fits without a word', () => {
+    const items = [{ a: 1 }, { b: 2 }];
+    expect(fitResult(items, { maxBytes: 500, hint: 'more' })).toEqual(items);
+    expect(stderrChunks).toHaveLength(0);
+  });
+
+  it('fitResult warns with returned and total when it leaves items out', () => {
+    const items = [{ a: 1 }, { b: 2 }, { c: 3 }];
+    const shown = fitResult(items, {
+      maxBytes: JSON.stringify(items[0]).length * 2 + 3,
+      hint: 'narrow it'
+    });
+    expect(shown).toEqual([{ a: 1 }, { b: 2 }]);
+    expect(JSON.parse(stderrChunks[0] ?? '{}')).toMatchObject({
+      warning: 'result_truncated',
+      returned: 2,
+      total: 3,
+      budget_bytes: expect.any(Number),
+      hint: 'narrow it (2 of 3 shown)'
+    });
+  });
+
+  it('fitResult fails when one result is too large to print, and prints nothing', () => {
+    expect(() =>
+      fitResult([{ a: 'x'.repeat(500) }], { maxBytes: 100, hint: 'drop --raw' })
+    ).toThrowError(
+      expect.objectContaining({
+        code: 'result_too_large',
+        message: expect.stringMatching(/over the --max-bytes budget of 100.*drop --raw/),
+        detail: expect.objectContaining({ maxBytes: 100 })
+      })
+    );
+    expect(stdoutChunks).toHaveLength(0);
+  });
+
+  it('fitResult hints when there is nothing', () => {
+    expect(fitResult([], { maxBytes: 100, hint: 'more', empty: 'try logs labels' })).toEqual([]);
+    expect(JSON.parse(stderrChunks[0] ?? '{}')).toEqual({
+      warning: 'empty_result',
+      hint: 'try logs labels'
+    });
   });
 });

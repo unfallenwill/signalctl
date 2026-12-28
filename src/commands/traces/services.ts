@@ -1,25 +1,28 @@
 import { defineCommand } from 'citty';
-import { loadConfig } from '../../config.js';
+import { configFromArgs } from '../../config.js';
+import { resolveDatasourceUid } from '../../discovery.js';
 import { flattenJaegerServices } from '../../format.js';
 import { grafanaRequest } from '../../http.js';
-import { writeJson } from '../../output.js';
+import { fitResult, writeJson } from '../../output.js';
 import type { JaegerServicesResponse } from '../../types.js';
 
 export default defineCommand({
   meta: {
     name: 'services',
-    description: 'List trace services'
+    description: 'List the services that emitted traces'
   },
   async run({ args }) {
-    const cfg = loadConfig(process.env, {
-      server: args.server || undefined,
-      token: args.token || undefined,
-      tracesUid: args.tracesUid || undefined
-    });
-    const raw = await grafanaRequest<JaegerServicesResponse>(cfg, {
-      proxyUid: cfg.uids.traces,
+    const cfg = configFromArgs(args);
+    const res = await grafanaRequest<JaegerServicesResponse>(cfg, {
+      proxyUid: await resolveDatasourceUid(cfg, 'traces'),
       datasourcePath: 'api/services'
     });
-    writeJson(flattenJaegerServices(raw));
+    writeJson(
+      fitResult(flattenJaegerServices(res), {
+        maxBytes: args.maxBytes,
+        hint: 'Raise --max-bytes to see all of them.',
+        empty: "'No services here. Confirm the traces datasource with signalctl datasources list.'"
+      })
+    );
   }
 });

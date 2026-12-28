@@ -66,7 +66,7 @@ describe('grafanaRequest', () => {
     try {
       await expect(grafanaRequest(cfg, { extraPath: '/x' })).rejects.toMatchObject({
         code: 'server_error',
-        detail: huge.slice(0, 500)
+        detail: { status: 500, path: '/x', body: huge.slice(0, 500) }
       });
     } finally {
       restore();
@@ -112,6 +112,19 @@ describe('grafanaRequest', () => {
       });
     } finally {
       globalThis.fetch = orig;
+      restore();
+    }
+  });
+
+  it('maps 422 (a query the datasource cannot parse) to validation_error', async () => {
+    const restore = mockFetch(422, { status: 'error', errorType: '422', error: 'parse error' });
+    try {
+      await expect(grafanaRequest(cfg, { extraPath: '/x' })).rejects.toMatchObject({
+        code: 'validation_error',
+        message: expect.stringMatching(/HTTP 422.*parse error/),
+        detail: { status: 422, path: '/x' }
+      });
+    } finally {
       restore();
     }
   });

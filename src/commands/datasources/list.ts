@@ -1,48 +1,49 @@
 import { defineCommand } from 'citty';
-import { loadConfig } from '../../config.js';
+import { configFromArgs } from '../../config.js';
 import { grafanaRequest } from '../../http.js';
-import { isColorEnabled, writeJson, writeTable } from '../../output.js';
+import { fitResult, isColorEnabled, writeJson, writeTable } from '../../output.js';
 import type { GrafanaDatasourcesResponse } from '../../types.js';
 
 export default defineCommand({
   meta: {
     name: 'list',
     description:
-      'List Grafana datasources (UIDs, types, URLs); default JSON output (use --format table for a human view)'
+      'List Grafana datasources (UIDs, names, types); JSON by default, --format table for a human view'
   },
   args: {
     format: {
-      type: 'string',
+      type: 'enum',
       options: ['json', 'table'],
-      default: 'json'
+      default: 'json',
+      description: 'Output format'
     }
   },
   async run({ args }) {
-    const cfg = loadConfig(process.env, {
-      server: args.server || undefined,
-      token: args.token || undefined
-    });
+    const cfg = configFromArgs(args);
     const list = await grafanaRequest<GrafanaDatasourcesResponse[]>(cfg, {
       extraPath: '/api/datasources'
     });
-    const rows = list.map((d) => ({
-      id: d.id,
+    // Grafana sends every setting of every datasource; the reader needs these five.
+    const brief = list.map((d) => ({
       uid: d.uid,
       name: d.name,
       type: d.type,
-      isDefault: d.isDefault ? 'yes' : '',
+      isDefault: Boolean(d.isDefault),
       url: d.url ?? ''
     }));
-
-    if (args.format === 'json') {
-      writeJson(list, { pretty: true });
-    } else {
-      const colorize = isColorEnabled(args.noColor === true);
+    const shown = fitResult(brief, {
+      maxBytes: args.maxBytes,
+      hint: 'Raise --max-bytes, or use --format table.',
+      empty: 'This token sees no datasources. Listing them needs the "datasources:read" permission.'
+    });
+    if (args.format === 'table') {
       writeTable(
         ['UID', 'NAME', 'TYPE', 'DEFAULT', 'URL'],
-        rows.map((r) => [r.uid, r.name, r.type, r.isDefault, r.url]),
-        colorize
+        shown.map((d) => [d.uid, d.name, d.type, d.isDefault ? 'yes' : '', d.url ?? '']),
+        isColorEnabled(args.noColor === true)
       );
+    } else {
+      writeJson(shown);
     }
   }
 });

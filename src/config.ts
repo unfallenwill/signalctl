@@ -3,19 +3,14 @@ import { SignalctlError } from './errors.js';
 export interface SignalctlConfig {
   server: string;
   token: string;
+  /** UIDs given explicitly. An unset one is discovered from the datasource list on first use. */
   uids: {
-    metrics: string;
-    logs: string;
-    traces: string;
+    metrics: string | undefined;
+    logs: string | undefined;
+    traces: string | undefined;
   };
   timeoutMs: number;
 }
-
-export const DEFAULT_UIDS = {
-  metrics: 'P4169E866C3094E38',
-  logs: 'PD775F2863313E6C7',
-  traces: 'P14D5514F5CCC0D1C'
-} as const;
 
 export interface ConfigOverrides {
   server?: unknown;
@@ -26,9 +21,8 @@ export interface ConfigOverrides {
   timeoutMs?: number;
 }
 
-function pickString(v: unknown, fallback?: string): string | undefined {
-  if (typeof v === 'string' && v.length > 0) return v;
-  return fallback;
+function pickString(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length > 0 ? v : undefined;
 }
 
 export function loadConfig(
@@ -50,12 +44,27 @@ export function loadConfig(
     server,
     token,
     uids: {
-      metrics: pickString(overrides.metricsUid) ?? env.GRAFANA_METRICS_UID ?? DEFAULT_UIDS.metrics,
-      logs: pickString(overrides.logsUid) ?? env.GRAFANA_LOGS_UID ?? DEFAULT_UIDS.logs,
-      traces: pickString(overrides.tracesUid) ?? env.GRAFANA_TRACES_UID ?? DEFAULT_UIDS.traces
+      metrics: pickString(overrides.metricsUid) ?? env.GRAFANA_METRICS_UID,
+      logs: pickString(overrides.logsUid) ?? env.GRAFANA_LOGS_UID,
+      traces: pickString(overrides.tracesUid) ?? env.GRAFANA_TRACES_UID
     },
     timeoutMs: overrides.timeoutMs ?? 30_000
   };
+}
+
+/** `loadConfig` for a command's parsed arguments: a flag wins, the environment comes second. */
+export function configFromArgs(
+  args: object,
+  env: NodeJS.ProcessEnv = process.env
+): SignalctlConfig {
+  const flags = args as Record<string, unknown>;
+  return loadConfig(env, {
+    server: flags.server,
+    token: flags.token,
+    metricsUid: flags.metricsUid,
+    logsUid: flags.logsUid,
+    tracesUid: flags.tracesUid
+  });
 }
 
 const RELATIVE_RE = /^(-?\d+)\s*(s|m|h|d)$/;
@@ -96,4 +105,31 @@ export function parseDurationString(input: string | undefined, fallback: string)
   if (!input) return fallback;
   parseDurationSeconds(input);
   return input;
+}
+
+const DURATION_US_RE = /^(\d+(?:\.\d+)?)(us|µs|ms|s|m|h)$/;
+const US_PER = { us: 1, µs: 1, ms: 1000, s: 1_000_000, m: 60_000_000, h: 3_600_000_000 };
+
+/** A span duration such as 500ms, 2s or 1.5m, in microseconds. A bare number has no unit and is refused. */
+export function parseDurationMicros(input: string, flag: string): number {
+  const m = input.trim().match(DURATION_US_RE);
+  if (!m || m[2] === undefined) {
+    throw new SignalctlError(
+      'validation_error',
+      `${flag} needs a duration like 500ms, 2s or 1.5m, not "${input}"`
+    );
+  }
+  return Math.round(Number(m[1]) * (US_PER[m[2] as keyof typeof US_PER] ?? 0));
+}
+
+/** The value of a flag that counts something: absent, or a whole number from 1 up. */
+export function positiveInteger(flag: string, raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw) || Number(raw) < 1) {
+    throw new SignalctlError(
+      'validation_error',
+      `${flag} must be a positive integer, not "${raw}"`
+    );
+  }
+  return Number(raw);
 }

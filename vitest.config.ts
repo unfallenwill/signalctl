@@ -3,11 +3,15 @@ import { defineConfig } from 'vitest/config';
 
 const pkg = createRequire(import.meta.url)('./package.json');
 
+// The live checks in e2e.test.ts send real requests to the Grafana named by the environment.
+// They are only collected when asked for; `npm test` alone never loads the file.
+const live = Boolean(process.env.INTEGRATION);
+
 export default defineConfig({
   define: { __VERSION__: JSON.stringify(pkg.version) },
   test: {
     include: ['src/__tests__/**/*.test.ts'],
-    exclude: ['src/__tests__/_mockFetch.ts', 'src/__tests__/e2e.test.ts'],
+    exclude: ['src/__tests__/_mockFetch.ts', ...(live ? [] : ['src/__tests__/e2e.test.ts'])],
     environment: 'node',
     testTimeout: 20_000,
     coverage: {

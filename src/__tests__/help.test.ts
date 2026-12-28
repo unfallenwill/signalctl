@@ -5,7 +5,7 @@ describe('help.getDoc', () => {
   it('returns doc for known commands', () => {
     const doc = getDoc('metrics/query');
     expect(doc).toBeDefined();
-    expect(doc?.example).toContain('vector(1)');
+    expect(doc?.example).toContain("'sum by (job) (rate(http_requests_total[5m]))'");
     expect(doc?.returns?.type).toBe('json-array');
   });
 
@@ -13,7 +13,7 @@ describe('help.getDoc', () => {
     expect(getDoc('unknown/cmd')).toBeUndefined();
   });
 
-  it('documents all 12 command paths', () => {
+  it('documents all 15 command paths', () => {
     const paths = [
       'metrics/query',
       'metrics/range',
@@ -21,10 +21,13 @@ describe('help.getDoc', () => {
       'metrics/labels',
       'metrics/label-values',
       'logs/query',
+      'logs/labels',
+      'logs/label-values',
       'traces/services',
       'traces/get',
       'traces/trace',
       'datasources/list',
+      'datasources/query',
       'version'
     ];
     for (const p of paths) {

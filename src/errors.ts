@@ -6,6 +6,7 @@ export type SignalctlErrorCode =
   | 'server_error'
   | 'parse_error'
   | 'network_error'
+  | 'result_too_large'
   | 'internal_error';
 
 export class SignalctlError extends Error {

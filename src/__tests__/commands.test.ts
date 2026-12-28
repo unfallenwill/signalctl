@@ -1,5 +1,5 @@
 import type { ArgsDef, CommandDef } from 'citty';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import datasourcesListCmd from '../commands/datasources/list.js';
 import logsQueryCmd from '../commands/logs/query.js';
 import metricsLabelsCmd from '../commands/metrics/labels.js';
@@ -36,6 +36,8 @@ function invoke<T extends ArgsDef>(
   return run(stubCtx(cmd, args));
 }
 
+afterEach(() => vi.restoreAllMocks());
+
 const baseArgs: Record<string, unknown> = {
   server: undefined,
   token: undefined,
@@ -43,8 +45,12 @@ const baseArgs: Record<string, unknown> = {
 };
 
 beforeEach(() => {
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
   process.env.GRAFANA_SERVER = 'https://x';
   process.env.GRAFANA_TOKEN = 't';
+  process.env.GRAFANA_METRICS_UID = 'uid-metrics';
+  process.env.GRAFANA_LOGS_UID = 'uid-logs';
+  process.env.GRAFANA_TRACES_UID = 'uid-traces';
 });
 
 describe('commands/metrics/query', () => {
@@ -55,13 +61,13 @@ describe('commands/metrics/query', () => {
     });
     try {
       await invoke(metricsQueryCmd, {
-        query: 'up',
+        promql: 'up',
         time: 'now',
         format: 'json',
         metricsUid: undefined,
         ...baseArgs
       });
-      expect(captured.url).toContain('/api/datasources/proxy/uid/P4169E866C3094E38/api/v1/query');
+      expect(captured.url).toContain('/api/datasources/proxy/uid/uid-metrics/api/v1/query');
       expect(captured.url).toContain('query=up');
       expect(captured.headers.authorization).toBe('Bearer t');
     } finally {
@@ -76,7 +82,7 @@ describe('commands/metrics/query', () => {
     });
     try {
       await invoke(metricsQueryCmd, {
-        query: 'up',
+        promql: 'up',
         time: 'now',
         format: 'json',
         metricsUid: 'custom-uid',
@@ -95,7 +101,7 @@ describe('commands/metrics/query', () => {
     });
     try {
       await invoke(metricsQueryCmd, {
-        query: 'up',
+        promql: 'up',
         time: 'now',
         format: 'ndjson',
         metricsUid: undefined,
@@ -114,7 +120,7 @@ describe('commands/metrics/query', () => {
     });
     try {
       await invoke(metricsQueryCmd, {
-        query: 'up',
+        promql: 'up',
         time: 'now',
         format: 'table',
         metricsUid: undefined,
@@ -135,7 +141,7 @@ describe('commands/metrics/range', () => {
     });
     try {
       await invoke(metricsRangeCmd, {
-        query: 'rate(x[5m])',
+        promql: 'rate(x[5m])',
         start: '1h',
         end: 'now',
         step: '30s',
@@ -157,7 +163,7 @@ describe('commands/metrics/series', () => {
     const restore = mockFetch(200, { status: 'success', data: [] });
     try {
       await invoke(metricsSeriesCmd, {
-        match: '{job="api"}',
+        selector: '{job="api"}',
         start: '1h',
         end: 'now',
         limit: '5',
@@ -195,7 +201,7 @@ describe('commands/metrics/label-values', () => {
     const restore = mockFetch(200, { status: 'success', data: ['a', 'b'] });
     try {
       await invoke(metricsLabelValuesCmd, {
-        name: '__name__',
+        label: '__name__',
         start: '1h',
         end: 'now',
         metricsUid: undefined,
@@ -212,13 +218,38 @@ describe('commands/metrics/label-values', () => {
     try {
       await expect(
         invoke(metricsLabelValuesCmd, {
-          name: '__name__',
+          label: '__name__',
           start: '1h',
           end: 'now',
           metricsUid: undefined,
           ...baseArgs
         })
-      ).rejects.toMatchObject({ code: 'server_error', message: 'boom' });
+      ).rejects.toMatchObject({ code: 'server_error', message: expect.stringContaining('boom') });
+    } finally {
+      restore();
+    }
+  });
+
+  it('a query the datasource cannot parse is a validation_error that keeps the reason', async () => {
+    const restore = mockFetch(200, {
+      status: 'error',
+      errorType: 'bad_data',
+      error: '1:1: parse error'
+    });
+    try {
+      await expect(
+        invoke(metricsLabelValuesCmd, {
+          label: '__name__',
+          start: '1h',
+          end: 'now',
+          metricsUid: undefined,
+          ...baseArgs
+        })
+      ).rejects.toMatchObject({
+        code: 'validation_error',
+        message: 'metrics labels failed (bad_data): 1:1: parse error',
+        detail: { status: 'error', error: '1:1: parse error' }
+      });
     } finally {
       restore();
     }
@@ -234,7 +265,7 @@ describe('commands/logs/query', () => {
     );
     try {
       await invoke(logsQueryCmd, {
-        query: '*',
+        logsql: '*',
         limit: '10',
         start: '1h',
         end: 'now',
@@ -254,7 +285,7 @@ describe('commands/logs/query', () => {
     const restore = mockFetch(200, '{"_msg":"hi"}\n', 'application/x-ndjson');
     try {
       await invoke(logsQueryCmd, {
-        query: '*',
+        logsql: '*',
         limit: '10',
         start: '1h',
         end: 'now',
@@ -278,7 +309,7 @@ describe('commands/traces/services', () => {
         tracesUid: undefined,
         ...baseArgs
       });
-      expect(captured.url).toContain('/proxy/uid/P14D5514F5CCC0D1C/api/services');
+      expect(captured.url).toContain('/proxy/uid/uid-traces/api/services');
     } finally {
       restore();
     }

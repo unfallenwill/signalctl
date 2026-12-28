@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_UIDS,
   loadConfig,
+  parseDurationMicros,
   parseDurationSeconds,
   parseTimeToUnixSeconds
 } from '../config.js';
@@ -18,7 +18,7 @@ describe('loadConfig', () => {
     );
     expect(cfg.server).toBe('https://grafana.example.com');
     expect(cfg.token).toBe('tok');
-    expect(cfg.uids).toEqual(DEFAULT_UIDS);
+    expect(cfg.uids).toEqual({ metrics: undefined, logs: undefined, traces: undefined });
   });
 
   it('honors overrides', () => {
@@ -72,6 +72,27 @@ describe('parseTimeToUnixSeconds', () => {
   });
   it('rejects garbage', () => {
     expect(() => parseTimeToUnixSeconds('garbage')).toThrow(SignalctlError);
+  });
+});
+
+describe('parseDurationMicros', () => {
+  it.each([
+    ['3us', 3],
+    ['500ms', 500_000],
+    ['2s', 2_000_000],
+    ['1.5m', 90_000_000],
+    ['1h', 3_600_000_000]
+  ])('parses %s into %i microseconds', (input, expected) => {
+    expect(parseDurationMicros(input, '--min-duration')).toBe(expected);
+  });
+
+  it.each(['5', '-1s', '1w', ''])('refuses %j: a span duration needs a unit it knows', (input) => {
+    expect(() => parseDurationMicros(input, '--min-duration')).toThrowError(
+      expect.objectContaining({
+        code: 'validation_error',
+        message: expect.stringContaining('--min-duration needs a duration like 500ms, 2s or 1.5m')
+      })
+    );
   });
 });
 

@@ -22,7 +22,8 @@ describe('cli', () => {
     if (!argsDef) throw new Error('no args');
     expect(argsDef['server']?.type).toBe('string');
     expect(argsDef['token']?.type).toBe('string');
-    expect(argsDef['noColor']?.type).toBe('boolean');
+    expect(argsDef['no-color']?.type).toBe('boolean');
+    expect(argsDef['max-bytes']?.type).toBe('string');
   });
 
   it('metrics group exposes 5 sub-commands', () => {
@@ -51,8 +52,8 @@ describe('cli', () => {
     const logsSubs = logs.subCommands as SubCommandsDef;
     const tracesSubs = traces.subCommands as SubCommandsDef;
     const datasSubs = datas.subCommands as SubCommandsDef;
-    expect(Object.keys(logsSubs)).toEqual(['query']);
+    expect(Object.keys(logsSubs)).toEqual(['query', 'labels', 'label-values']);
     expect(Object.keys(tracesSubs).sort()).toEqual(['get', 'services', 'trace']);
-    expect(Object.keys(datasSubs)).toEqual(['list']);
+    expect(Object.keys(datasSubs)).toEqual(['list', 'query']);
   });
 });
