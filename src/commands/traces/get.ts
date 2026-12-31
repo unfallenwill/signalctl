@@ -1,5 +1,5 @@
 import { defineCommand } from 'citty';
-import { configFromArgs, parseDurationMicros } from '../../config.js';
+import { configFromArgs, parseDurationMicros, parseDurationSeconds } from '../../config.js';
 import { resolveDatasourceUid } from '../../discovery.js';
 import { SignalctlError } from '../../errors.js';
 import {
@@ -15,6 +15,8 @@ import type { JaegerTracesResponse, TraceFilter } from '../../types.js';
 const HINT =
   'Lower --limit, drop --raw (a summary is far smaller than a whole trace), or raise --max-bytes.';
 
+const DEFAULT_LOOKBACK = '1h';
+
 export default defineCommand({
   meta: {
     name: 'get',
@@ -29,7 +31,7 @@ export default defineCommand({
     },
     lookback: {
       type: 'string',
-      default: '1h',
+      default: DEFAULT_LOOKBACK,
       valueHint: '1h|24h',
       description: 'How far back to search'
     },
@@ -73,13 +75,24 @@ export default defineCommand({
         ? undefined
         : parseDurationMicros(String(args.minDuration), '--min-duration');
     const errors = args.errors === true;
+    const lookback = args.lookback === undefined ? DEFAULT_LOOKBACK : String(args.lookback);
+    // Checked before any request: a window that is not a positive duration would otherwise reach
+    // the backend as a silently wrong range.
+    const lookbackSeconds = lookbackToSeconds(lookback);
+    // One reading of the clock for both ends, so the window is exactly --lookback long.
+    const nowMicros = Date.now() * 1000;
     const cfg = configFromArgs(args);
     const raw = await grafanaRequest<JaegerTracesResponse>(cfg, {
       proxyUid: await resolveDatasourceUid(cfg, 'traces'),
       datasourcePath: 'api/traces',
       query: {
         service: args.service,
-        lookback: args.lookback,
+        // VictoriaTraces reads the window from start/end (Unix microseconds) and ignores lookback,
+        // so lookback alone searched its default range. lookback stays for backends that only know
+        // it; both describe the same window.
+        lookback,
+        start: nowMicros - lookbackSeconds * 1_000_000,
+        end: nowMicros,
         limit: Number(args.limit),
         // The backend filters before it counts, so --limit is a sample of matching traces rather
         // than of all traces: rare failures and rare slow traces still show up.
@@ -104,7 +117,7 @@ export default defineCommand({
       empty: emptyMessage(
         fetched.length,
         args.service,
-        args.lookback,
+        lookback,
         filter.errors === true,
         minDuration === undefined ? undefined : String(args.minDuration)
       )
@@ -112,6 +125,27 @@ export default defineCommand({
     writeJson(shown);
   }
 });
+
+/** How far back to search, in seconds: a whole number of s, m, h or d, and more than none of them. */
+function lookbackToSeconds(raw: string): number {
+  const value = raw.trim();
+  let seconds: number;
+  try {
+    seconds = parseDurationSeconds(value);
+  } catch {
+    throw new SignalctlError(
+      'validation_error',
+      `--lookback needs a duration such as 30m, 1h or 24h, not "${raw}"`
+    );
+  }
+  if (seconds <= 0) {
+    throw new SignalctlError(
+      'validation_error',
+      `--lookback needs a duration longer than zero, not "${raw}"`
+    );
+  }
+  return seconds;
+}
 
 /** Why nothing is left to print: nothing was fetched, the filters kept none, or the service has no span here. */
 function emptyMessage(

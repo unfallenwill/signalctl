@@ -888,6 +888,97 @@ describe('the backend filters traces first', () => {
   });
 });
 
+describe('the trace window', () => {
+  // A backend in the shape of VictoriaTraces: it applies start/end, in Unix microseconds, and
+  // ignores lookback. A window that is not sent as absolute bounds comes back unfiltered.
+  const windowed = (traces: { traceID: string; startTime: number }[]) => {
+    const previous = globalThis.fetch;
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string | URL) => {
+      urls.push(String(url));
+      const params = new URL(String(url)).searchParams;
+      const start = Number(params.get('start'));
+      const end = Number(params.get('end'));
+      const data = traces.filter((t) => t.startTime >= start && t.startTime <= end);
+      return new Response(JSON.stringify({ data, total: data.length, limit: 20, offset: 0 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      });
+    }) as typeof fetch;
+    return {
+      urls,
+      restore: () => {
+        globalThis.fetch = previous;
+      }
+    };
+  };
+  const aged = (traceID: string, minutesAgo: number) => {
+    const startTime = (Date.now() - minutesAgo * 60_000) * 1000;
+    return { ...trace, traceID, spans: [span('a', 'GET /cart', startTime, 5000)], startTime };
+  };
+
+  it.each([
+    ['1m', 0],
+    ['5m', 1],
+    ['1h', 2]
+  ])(
+    '--lookback %s finds %i of a trace from 2 minutes ago and one from 20',
+    async (lookback, found) => {
+      const g = windowed([aged('recent', 2), aged('old', 20)]);
+      try {
+        expect(await run(['traces', 'get', 'frontend', '--lookback', lookback])).toBe(0);
+        expect(outJson()).toHaveLength(found);
+      } finally {
+        g.restore();
+      }
+    }
+  );
+
+  it('sends one clock reading as absolute bounds in Unix microseconds', async () => {
+    const g = windowed([]);
+    try {
+      const before = Date.now() * 1000;
+      expect(await run(['traces', 'get', 'frontend', '--lookback', '90s'])).toBe(0);
+      const after = Date.now() * 1000;
+      const params = new URL(g.urls[0] ?? '').searchParams;
+      const start = Number(params.get('start'));
+      const end = Number(params.get('end'));
+      // The same reading at both ends: the window is exactly --lookback long, not a moment more.
+      expect(end - start).toBe(90 * 1_000_000);
+      expect(end).toBeGreaterThanOrEqual(before);
+      expect(end).toBeLessThanOrEqual(after);
+    } finally {
+      g.restore();
+    }
+  });
+
+  it('searches the last hour when --lookback is left out', async () => {
+    const g = windowed([]);
+    try {
+      expect(await run(['traces', 'get', 'frontend'])).toBe(0);
+      const params = new URL(g.urls[0] ?? '').searchParams;
+      expect(Number(params.get('end')) - Number(params.get('start'))).toBe(3_600 * 1_000_000);
+    } finally {
+      g.restore();
+    }
+  });
+
+  it.each(['0m', '-5m', '1.5h', 'soon', ''])(
+    'refuses --lookback "%s" before asking the backend',
+    async (lookback) => {
+      const g = windowed([aged('recent', 2)]);
+      try {
+        expect(await run(['traces', 'get', 'frontend', '--lookback', lookback])).toBe(1);
+        expect(g.urls).toHaveLength(0);
+        expect(envelope().error).toBe('validation_error');
+        expect(envelope().message).toContain('--lookback');
+      } finally {
+        g.restore();
+      }
+    }
+  );
+});
+
 describe('traces trace --errors', () => {
   // root -> healthy, and root -> failed
   const tree = {
